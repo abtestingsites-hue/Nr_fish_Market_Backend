@@ -9,7 +9,7 @@ import {
     sendWhatsAppPaymentQrNotification
 } from "../utils/notificationService.js";
 
-const PAYMENT_MODE = process.env.PAYMENT_PROVIDER || "whatsapp_qr";
+const PAYMENT_MODE = process.env.PAYMENT_PROVIDER || "cashfree";
 const MERCHANT_UPI_ID = process.env.MERCHANT_UPI_ID || "nrfishmarket@okicici";
 const MERCHANT_UPI_NAME = process.env.MERCHANT_UPI_NAME || "NR Fish Market";
 
