@@ -3,14 +3,23 @@ import fs from 'fs';
 import path from 'path';
 import 'dotenv/config';
 
-const supabaseUrl = process.env.SUPABASE_URL;
+const deriveSupabaseUrl = () => {
+  if (process.env.SUPABASE_URL) return process.env.SUPABASE_URL;
+  const dbUrl = process.env.DATABASE_URL || '';
+  const match = dbUrl.match(/postgres\.([a-z0-9]+)/i);
+  return match ? `https://${match[1]}.supabase.co` : '';
+};
+
+const supabaseUrl = deriveSupabaseUrl();
 const supabaseKey = process.env.SUPABASE_KEY;
 
 if (!supabaseUrl || !supabaseKey) {
   console.error("❌ SUPABASE_URL or SUPABASE_KEY missing in environment variables.");
 }
 
-export const supabase = createClient(supabaseUrl, supabaseKey);
+export const supabase = (supabaseUrl && supabaseKey)
+  ? createClient(supabaseUrl, supabaseKey)
+  : null;
 
 /**
  * Upload a local file to Supabase Storage bucket 'images' with retries
