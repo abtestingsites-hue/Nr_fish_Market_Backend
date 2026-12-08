@@ -91,9 +91,9 @@ export const initializePayment = async (req, res) => {
                    u.email,
                    COALESCE(a.phone, u.mobile) AS phone
             FROM orders o
-            JOIN public.users u ON o.user_id = u.id::text
+            JOIN public.users u ON o.user_id::text = u.id::text
             LEFT JOIN addresses a ON a.id::text = o.address
-            WHERE o.id::text = $1::text AND o.user_id = $2::text
+            WHERE o.id::text = $1::text AND o.user_id::text = $2::text
         `, [orderId, userId]);
 
         if (orderResult.rows.length === 0) {
@@ -199,9 +199,9 @@ export const resendQrWhatsApp = async (req, res) => {
                    COALESCE(NULLIF(TRIM(CONCAT(a.first_name, ' ', COALESCE(a.last_name, ''))), ''), u.name, 'Customer') AS customer_name,
                    COALESCE(a.phone, u.mobile) AS phone
             FROM orders o
-            JOIN public.users u ON o.user_id = u.id::text
+            JOIN public.users u ON o.user_id::text = u.id::text
             LEFT JOIN addresses a ON a.id::text = o.address
-            WHERE o.id::text = $1::text AND o.user_id = $2::text
+            WHERE o.id::text = $1::text AND o.user_id::text = $2::text
         `, [orderId, userId]);
 
         if (orderResult.rows.length === 0) {
