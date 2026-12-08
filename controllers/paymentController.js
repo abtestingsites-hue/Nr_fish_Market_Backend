@@ -119,7 +119,7 @@ export const initializePayment = async (req, res) => {
                     customer_email: order.email || "guest@example.com"
                 },
                 order_meta: {
-                    return_url: `${process.env.CLIENT_URL || "http://localhost:5173"}/verify?order_id={order_id}`
+                    return_url: `${process.env.CLIENT_URL || "https://nr-fish-market-frontend.onrender.com"}/verify?order_id={order_id}`
                 }
             };
 
