@@ -1,4 +1,7 @@
 import { pool } from '../configs/db.js';
+import PDFDocument from 'pdfkit';
+import { supabase } from '../configs/supabaseStorage.js';
+import { normalizePhone } from '../utils/notificationService.js';
 
 const getISTDateString = (date = new Date()) => {
     return new Intl.DateTimeFormat('en-CA', {
@@ -159,7 +162,138 @@ export const buildAndSaveReport = async (startDate, endDate, reportType = 'custo
         ]
     );
 
-    return insertRes.rows[0];
+    const savedReport = insertRes.rows[0];
+    try {
+        const pdfBuffer = await generateReportPDFBuffer(savedReport);
+        const pdfUrl = await uploadReportPDF(savedReport.id, pdfBuffer);
+        if (pdfUrl) {
+            await pool.query(`UPDATE daily_reports SET pdf_url = $1 WHERE id = $2`, [pdfUrl, savedReport.id]);
+            savedReport.pdf_url = pdfUrl;
+        }
+        await sendReportToAdminWhatsApp(savedReport, pdfUrl);
+    } catch (err) {
+        console.error('Report PDF/WhatsApp dispatch warning:', err.message);
+    }
+
+    return savedReport;
+};
+
+export const generateReportPDFBuffer = (report) => {
+    return new Promise((resolve, reject) => {
+        const doc = new PDFDocument({ margin: 40, size: 'A4' });
+        const chunks = [];
+        doc.on('data', (c) => chunks.push(c));
+        doc.on('end', () => resolve(Buffer.concat(chunks)));
+        doc.on('error', reject);
+
+        const fmtDate = (d) =>
+            d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
+
+        doc.fontSize(18).fillColor('#0f172a').text('NR Fish Market — Sales & Stock Report', { align: 'center' });
+        doc.moveDown(0.3);
+        doc.fontSize(10).fillColor('#475569').text(
+            `Report Date: ${fmtDate(report.report_date)}  |  Mode: ${String(report.report_type || 'custom').toUpperCase()}  |  Range: ${fmtDate(report.start_date)} – ${fmtDate(report.end_date)}`,
+            { align: 'center' }
+        );
+        doc.moveDown(1);
+
+        // Summary KPIs
+        doc.fontSize(12).fillColor('#0f172a').text('Summary', { underline: true });
+        doc.moveDown(0.3);
+        doc.fontSize(10).fillColor('#1e293b');
+        doc.text(`Total Orders: ${report.total_orders || 0}`);
+        doc.text(`Today's Turnover: Rs. ${Number(report.total_turnover || 0).toLocaleString('en-IN')}`);
+        doc.text(`Total Profit: Rs. ${Number(report.total_profit || 0).toLocaleString('en-IN')}`);
+        doc.moveDown(1);
+
+        // Stock & Sales Table
+        doc.fontSize(12).fillColor('#0f172a').text('Opening Stock (5:00 AM) vs Closing Stock (11:59 PM) & Sales', { underline: true });
+        doc.moveDown(0.4);
+
+        const openMap = new Map((report.opening_stock || []).map((o) => [String(o.product_id), o.opening_qty]));
+        const salesMap = new Map((report.sales_breakdown || []).map((s) => [String(s.product_id), s]));
+
+        doc.fontSize(9).fillColor('#334155');
+        doc.text('Product | Category | Opening | Sold | Closing | Turnover | Profit');
+        doc.moveTo(40, doc.y + 2).lineTo(555, doc.y + 2).stroke('#cbd5e1');
+        doc.moveDown(0.4);
+
+        (report.closing_stock || []).forEach((c) => {
+            const pid = String(c.product_id);
+            const openQty = openMap.get(pid) ?? 0;
+            const sale = salesMap.get(pid);
+            doc.fillColor('#0f172a').text(
+                `${c.name} (${c.category || '-'}) | Open: ${openQty} | Sold: ${c.sold_qty ?? 0} | Close: ${c.closing_qty ?? 0} | Rs.${sale?.turnover ?? 0} | Profit: Rs.${sale?.profit ?? 0}`
+            );
+            doc.moveDown(0.2);
+        });
+
+        doc.end();
+    });
+};
+
+const uploadReportPDF = async (reportId, pdfBuffer) => {
+    if (!supabase) return null;
+    const filePath = `reports/nr-fish-report-${reportId}-${Date.now()}.pdf`;
+    const { error } = await supabase.storage.from('images').upload(filePath, pdfBuffer, {
+        contentType: 'application/pdf',
+        upsert: true,
+    });
+    if (error) {
+        console.error('Supabase PDF upload failed:', error.message);
+        return null;
+    }
+    const { data } = supabase.storage.from('images').getPublicUrl(filePath);
+    return data?.publicUrl || null;
+};
+
+const sendReportToAdminWhatsApp = async (report, pdfUrl) => {
+    const adminPhone = normalizePhone(process.env.ADMIN_WHATSAPP_NUMBER || process.env.ADMIN_PHONE || '');
+    if (!adminPhone) return;
+
+    const msg = [
+        `📊 *NR Fish Market Daily Report*`,
+        `Date: ${report.report_date} (${String(report.report_type || 'auto').toUpperCase()})`,
+        `Orders: ${report.total_orders}`,
+        `Turnover: Rs.${Number(report.total_turnover || 0).toLocaleString('en-IN')}`,
+        `Profit: Rs.${Number(report.total_profit || 0).toLocaleString('en-IN')}`,
+        pdfUrl ? `PDF Report: ${pdfUrl}` : '',
+    ].filter(Boolean).join('\n');
+
+    const token = process.env.WHATSAPP_TOKEN;
+    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+    if (token && phoneId) {
+        await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                messaging_product: 'whatsapp',
+                to: adminPhone.replace(/\D/g, ''),
+                type: 'text',
+                text: { body: msg },
+            }),
+        });
+    } else {
+        console.log(`📲 [Admin WhatsApp Report Ready] To: ${adminPhone}\n${msg}`);
+    }
+};
+
+export const downloadReportPDF = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const result = await pool.query(`SELECT * FROM daily_reports WHERE id = $1`, [id]);
+        if (result.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Report not found' });
+        }
+        const report = result.rows[0];
+        const pdfBuffer = await generateReportPDFBuffer(report);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="nr-fish-report-${report.report_date}.pdf"`);
+        res.send(pdfBuffer);
+    } catch (error) {
+        console.error('Error downloading PDF:', error);
+        res.status(500).json({ success: false, message: error.message });
+    }
 };
 
 export const getReports = async (req, res) => {
