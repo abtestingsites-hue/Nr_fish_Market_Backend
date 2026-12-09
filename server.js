@@ -20,6 +20,8 @@ import paymentRouter from './routes/paymentRoute.js';
 import deliveryRouter from './routes/deliveryRoute.js';
 import uploadRouter from './routes/uploadRoute.js';
 import chatRouter from './routes/chatRoute.js';
+import reportRouter from './routes/reportRoute.js';
+import { startDailyReportScheduler } from './controllers/reportController.js';
 
 
 
@@ -99,6 +101,8 @@ app.use('/api/payment', paymentRouter);
 app.use('/api/delivery', deliveryRouter);
 app.use('/api/upload', uploadRouter);
 app.use('/api/chat', chatRouter);
+app.use('/api/report', reportRouter);
+startDailyReportScheduler();
 
 // JSON 404 for unknown API routes (BUG-004)
 app.use('/api', (req, res) => {
